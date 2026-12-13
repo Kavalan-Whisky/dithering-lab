@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>抖動實驗室 Dithering Lab — 半色調與誤差擴散</title>
+<style>
+:root{--bg:#111318;--card:#1b1f28;--ink:#eef1f6;--mut:#9aa6b8;--acc:#ffb020;--acc2:#39d0c4;--line:#2c3444}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:1.7rem}h1 span{color:var(--acc)}
+.sub{color:var(--mut);margin:.35rem 0 0}main{max-width:1100px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.grid{display:grid;grid-template-columns:1fr;gap:14px}@media(min-width:820px){.grid{grid-template-columns:340px 1fr}}
+label{display:block;font-size:.88rem;color:var(--mut);margin:10px 0 4px}
+select,input[type=range],input[type=file]{width:100%}select{background:#12151c;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:9px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+button{background:var(--acc);color:#1a1200;border:0;border-radius:9px;padding:10px 14px;font-weight:700;cursor:pointer}
+button.ghost{background:#262d3d;color:var(--ink)}button:active{transform:translateY(1px)}
+.compare{display:grid;grid-template-columns:1fr;gap:12px}@media(min-width:620px){.compare{grid-template-columns:1fr 1fr}}
+figure{margin:0}figcaption{color:var(--mut);font-size:.88rem;margin:0 0 6px}
+canvas{width:100%;height:auto;display:block;background:#fff;border-radius:10px;image-rendering:pixelated;border:1px solid var(--line)}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:12px}@media(min-width:620px){.stats{grid-template-columns:repeat(4,1fr)}}
+.stat{background:#12151c;border:1px solid var(--line);border-radius:10px;padding:10px}.stat b{display:block;font-size:1.15rem;color:var(--acc2)}.stat span{color:var(--mut);font-size:.8rem}
+.val{color:var(--ink);font-weight:700}.note{color:var(--mut);font-size:.88rem}
+footer{max-width:1100px;margin:auto;padding:0 16px 30px;color:var(--mut);font-size:.85rem}
+.algos{display:flex;flex-wrap:wrap;gap:6px}.algos button{padding:7px 10px;font-size:.85rem;background:#262d3d;color:var(--ink)}
+.algos button.on{background:var(--acc);color:#1a1200}
+</style>
+</head>
+<body>
+<header>
+<h1>抖動實驗室 <span>Dithering Lab</span></h1>
+<p class="sub">半色調網點、Floyd–Steinberg／Atkinson 誤差擴散、Bayer 有序抖動 — 把連續色調壓進有限色盤，卻騙過眼睛。</p>
+</header>
+<main>
+<div class="grid">
+<section class="card" aria-label="控制面板">
+<label>測試圖案</label>
+<select id="selPattern">
+<option value="photo">類照片風景（天空・太陽・山・海）</option>
+<option value="gradient">水平灰階漸層</option>
+<option value="radial">放射漸層</option>
+<option value="waves">正弦波紋</option>
+<option value="portrait">抽象肖像（色塊光影）</option>
+<option value="colorbars">彩色漸層條</option>
+</select>
+<label>上傳自己的圖片（僅在本機處理，不上傳）</label>
+<input type="file" id="fileInput" accept="image/*">
+<label>演算法</label>
+<div class="algos" id="algoBtns">
+<button data-algo="floyd" class="on">Floyd–Steinberg</button>
+<button data-algo="atkinson">Atkinson</button>
+<button data-algo="bayer">Bayer 有序</button>
+<button data-algo="halftone">半色調網點</button>
+<button data-algo="threshold">純閾值</button>
+</div>
+<label>色盤 Palette</label>
+<select id="selPalette">
+<option value="1bit">1-bit 黑白</option>
+<option value="gray4">灰階 4 階</option>
+<option value="gray8">灰階 8 階</option>
+<option value="gray16">灰階 16 階</option>
+<option value="gameboy">Game Boy 四色綠</option>
+<option value="c64">復古 8 色</option>
+<option value="primary">原色 8 色（RGB 立方體）</option>
+</select>
+<label>閾值 Threshold <span class="val" id="vThreshold">128</span></label>
+<input type="range" id="rngThreshold" min="0" max="255" value="128">
+<label>Bayer 矩陣大小 <span class="val" id="vBayer">4×4</span></label>
+<input type="range" id="rngBayer" min="1" max="3" step="1" value="2">
+<label>半色調網點格距（px）<span class="val" id="vCell">7</span></label>
+<input type="range" id="rngCell" min="3" max="16" step="1" value="7">
+<label>誤差擴散強度 <span class="val" id="vStrength">100%</span></label>
+<input type="range" id="rngStrength" min="0" max="150" value="100">
+<label>輸出解析度（寬）<span class="val" id="vSize">480</span></label>
+<input type="range" id="rngSize" min="160" max="720" step="40" value="480">
+<div class="btns">
+<button id="btnApply">套用抖動</button>
+<button id="btnCompareAll" class="ghost">五種演算法並排比較</button>
+<button id="btnDownload" class="ghost">下載 PNG</button>
+<button id="btnReset" class="ghost">重設</button>
+</div>
+<p class="note" id="status">就緒。切換演算法或色盤會即時重算。</p>
+</section>
+<section class="card">
+<div class="compare">
+<figure><figcaption>原圖 Original</figcaption><canvas id="cvOrig" width="480" height="360"></canvas></figure>
+<figure><figcaption id="capResult">抖動結果 Result</figcaption><canvas id="cvResult" width="480" height="360"></canvas></figure>
+</div>
+<div class="stats">
+<div class="stat"><b id="stAvgBefore">—</b><span>原圖平均亮度</span></div>
+<div class="stat"><b id="stAvgAfter">—</b><span>結果平均亮度</span></div>
+<div class="stat"><b id="stColors">—</b><span>結果使用顏色數</span></div>
+<div class="stat"><b id="stWhite">—</b><span>最亮色像素占比</span></div>
+</div>
+<div id="compareAll" class="compare" style="margin-top:14px"></div>
+</section>
+</div>
+<section class="card">
+<h2 style="margin-top:0">原理速記</h2>
+<p class="note"><b style="color:var(--ink)">誤差擴散</b>（Floyd–Steinberg 把量化誤差以 7/16、3/16、5/16、1/16 分給右與下一列鄰居；Atkinson 只擴散 6/8 誤差，對比更鮮明）能保存局部平均亮度，所以 50% 灰會變成約一半黑一半白的棋盤。
+<b style="color:var(--ink)">Bayer 有序抖動</b>用遞迴門檻矩陣，圖案規律、適合印刷與復古遊戲。
+<b style="color:var(--ink)">半色調</b>把每格平均亮度換成網點半徑，是報紙印刷的經典手法。
+<b style="color:var(--ink)">純閾值</b>不保存平均值，細節最容易糊成色塊 — 正好拿來對照。</p>
+</section>
+</main>
+<footer>免責聲明：本網站為非營利教育／娛樂用途，演算法示範結果僅供學習參考；上傳圖片只在您的瀏覽器本機處理，不會傳送到任何伺服器。下載圖片的著作權歸原圖權利人所有，請自行確認使用權利。</footer>
+<script>
+"use strict";
+/* ---------- pure core: operates on plain RGBA arrays (Array or Uint8ClampedArray) ---------- */
+function clamp255(v){return v<0?0:v>255?255:v;}
+function luminance(r,g,b){return 0.2126*r+0.7152*g+0.0722*b;}
+var PALETTES={
+ "1bit":[[0,0,0],[255,255,255]],
+ "gray4":[[0,0,0],[85,85,85],[170,170,170],[255,255,255]],
+ "gray8":null,"gray16":null,
+ "gameboy":[[15,56,15],[48,98,48],[139,172,15],[155,188,15]],
+ "c64":[[0,0,0],[255,255,255],[136,0,0],[170,255,238],[204,68,204],[0,204,85],[0,0,170],[238,238,119]],
+ "primary":[[0,0,0],[255,0,0],[0,255,0],[0,0,255],[255,255,0],[0,255,255],[255,0,255],[255,255,255]]
+};
+(function(){function grays(n){var a=[];for(var i=0;i<n;i++){var v=Math.round(i*255/(n-1));a.push([v,v,v]);}return a;}
+PALETTES.gray8=grays(8);PALETTES.gray16=grays(16);})();
+function getPalette(name){return PALETTES[name]||PALETTES["1bit"];}
+function nearestPaletteColor(r,g,b,palette){
+  var best=palette[0],bd=Infinity;
+  for(var i=0;i<palette.length;i++){var p=palette[i];
+    /* weighted distance approximates perceived difference */
+    var dr=r-p[0],dg=g-p[1],db=b-p[2],d=0.30*dr*dr+0.59*dg*dg+0.11*db*db;
+    if(d<bd){bd=d;best=p;}}
+  return best;
+}
+function quantizeLevel(v,levels){if(levels<=1)return v>=128?255:0;
+  var step=255/(levels-1);return clamp255(Math.round(v/step)*step);}
+function bayerMatrix(n){
+  if(n===2)return [[0,2],[3,1]];
+  var half=bayerMatrix(n/2),m=[],y,x;
+  for(y=0;y<n;y++){m.push(new Array(n).fill(0));}
+  for(y=0;y<n/2;y++)for(x=0;x<n/2;x++){var v=half[y][x]*4;
+    m[y][x]=v;m[y][x+n/2]=v+2;m[y+n/2][x]=v+3;m[y+n/2][x+n/2]=v+1;}
+  return m;
+}
+function copyPixels(p){return new Uint8ClampedArray(p);}
+function isGrayPalette(pal){return pal.every(function(p){return p[0]===p[1]&&p[1]===p[2];});}
+
+function thresholdDither(pixels,w,h,opts){
+  opts=opts||{};var pal=getPalette(opts.palette||"1bit"),thr=(opts.threshold==null?128:opts.threshold);
+  var out=copyPixels(pixels),gray=isGrayPalette(pal);
+  for(var i=0;i<w*h;i++){var o=i*4,c;
+    if(gray){var lum=luminance(pixels[o],pixels[o+1],pixels[o+2]);
+      /* map luminance through threshold-centred quantisation across palette */
+      var t=clamp255((lum-thr)+128),idx=Math.round(t/255*(pal.length-1));c=pal[idx];}
+    else c=nearestPaletteColor(pixels[o],pixels[o+1],pixels[o+2],pal);
+    out[o]=c[0];out[o+1]=c[1];out[o+2]=c[2];out[o+3]=255;}
+  return out;
+}
+var FS_KERNEL=[[1,0,7/16],[-1,1,3/16],[0,1,5/16],[1,1,1/16]];
+var ATKINSON_KERNEL=[[1,0,1/8],[2,0,1/8],[-1,1,1/8],[0,1,1/8],[1,1,1/8],[0,2,1/8]];
+function errorDiffusion(pixels,w,h,kernel,opts){
+  opts=opts||{};var pal=getPalette(opts.palette||"1bit");
+  var strength=(opts.strength==null?1:opts.strength);
+  var buf=new Float32Array(w*h*3),i,o;
+  for(i=0;i<w*h;i++){o=i*4;buf[i*3]=pixels[o];buf[i*3+1]=pixels[o+1];buf[i*3+2]=pixels[o+2];}
+  var out=new Uint8ClampedArray(w*h*4);
+  for(var y=0;y<h;y++)for(var x=0;x<w;x++){
+    i=y*w+x;o=i*4;
+    var r=buf[i*3],g=buf[i*3+1],b=buf[i*3+2];
+    var c=nearestPaletteColor(r,g,b,pal);
+    out[o]=c[0];out[o+1]=c[1];out[o+2]=c[2];out[o+3]=255;
+    var er=(r-c[0])*strength,eg=(g-c[1])*strength,eb=(b-c[2])*strength;
+    for(var k=0;k<kernel.length;k++){
+      var nx=x+kernel[k][0],ny=y+kernel[k][1];
+      if(nx<0||nx>=w||ny<0||ny>=h)continue;
+      var ni=(ny*w+nx)*3,f=kernel[k][2];
+      buf[ni]+=er*f;buf[ni+1]+=eg*f;buf[ni+2]+=eb*f;
+    }
+  }
+  return out;
+}
+function floydSteinberg(pixels,w,h,opts){return errorDiffusion(pixels,w,h,FS_KERNEL,opts);}
+function atkinson(pixels,w,h,opts){return errorDiffusion(pixels,w,h,ATKINSON_KERNEL,opts);}
+function bayerDither(pixels,w,h,opts){
+  opts=opts||{};var size=opts.size||4,pal=getPalette(opts.palette||"1bit");
+  var m=bayerMatrix(size),out=copyPixels(pixels),spread=(opts.spread==null?255/Math.max(1,pal.length-1):opts.spread);
+  for(var y=0;y<h;y++)for(var x=0;x<w;x++){
+    var i=y*w+x,o=i*4;
+    var t=(m[y%size][x%size]+0.5)/(size*size)-0.5; /* -0.5..0.5 */
+    var c=nearestPaletteColor(pixels[o]+t*spread,pixels[o+1]+t*spread,pixels[o+2]+t*spread,pal);
+    out[o]=c[0];out[o+1]=c[1];out[o+2]=c[2];out[o+3]=255;
+  }
+  return out;
+}
+function halftone(pixels,w,h,opts){
+  opts=opts||{};var cell=Math.max(2,opts.cell||7),pal=getPalette(opts.palette||"1bit");
+  var dark=pal[0],light=pal[pal.length-1];
+  /* for colour palettes use black dots on white for classic halftone legibility */
+  if(!isGrayPalette(pal)){dark=[0,0,0];light=[255,255,255];}
+  var out=new Uint8ClampedArray(w*h*4),x,y,i,o;
+  for(i=0;i<w*h;i++){o=i*4;out[o]=light[0];out[o+1]=light[1];out[o+2]=light[2];out[o+3]=255;}
+  for(var cy=0;cy<h;cy+=cell)for(var cx=0;cx<w;cx+=cell){
+    var sum=0,cnt=0;
+    for(y=cy;y<Math.min(h,cy+cell);y++)for(x=cx;x<Math.min(w,cx+cell);x++){
+      o=(y*w+x)*4;sum+=luminance(pixels[o],pixels[o+1],pixels[o+2]);cnt++;}
+    var avg=cnt?sum/cnt:255,darkness=1-avg/255;
+    var radius=Math.sqrt(darkness)*cell*0.62;
+    if(radius<0.35)continue;
+    var ccx=cx+cell/2-0.5,ccy=cy+cell/2-0.5;
+    for(y=cy;y<Math.min(h,cy+cell);y++)for(x=cx;x<Math.min(w,cx+cell);x++){
+      var dx=x-ccx,dy=y-ccy;
+      if(dx*dx+dy*dy<=radius*radius){o=(y*w+x)*4;out[o]=dark[0];out[o+1]=dark[1];out[o+2]=dark[2];out[o+3]=255;}
+    }
+  }
+  return out;
+}
+function averageLuminance(pixels){
+  var n=pixels.length/4,sum=0;
+  for(var i=0;i<n;i++){var o=i*4;sum+=luminance(pixels[o],pixels[o+1],pixels[o+2]);}
+  return n?sum/n:0;
+}
+function countColors(pixels){
+  var seen={},n=0;
+  for(var i=0;i<pixels.length;i+=4){var k=pixels[i]+","+pixels[i+1]+","+pixels[i+2];
+    if(!seen[k]){seen[k]=1;n++;}}
+  return n;
+}
+function process(pixels,w,h,algo,opts){
+  opts=opts||{};
+  switch(algo){
+    case "threshold":return thresholdDither(pixels,w,h,opts);
+    case "atkinson":return atkinson(pixels,w,h,opts);
+    case "bayer":return bayerDither(pixels,w,h,opts);
+    case "halftone":return halftone(pixels,w,h,opts);
+    case "floyd":default:return floydSteinberg(pixels,w,h,opts);
+  }
+}
+/* ---------- built-in test patterns (pure) ---------- */
+function generatePattern(type,w,h){
+  var out=new Uint8ClampedArray(w*h*4);
+  function set(x,y,r,g,b){var o=(y*w+x)*4;out[o]=clamp255(r);out[o+1]=clamp255(g);out[o+2]=clamp255(b);out[o+3]=255;}
+  for(var y=0;y<h;y++)for(var x=0;x<w;x++){
+    var u=w>1?x/(w-1):0,v=h>1?y/(h-1):0,r,g,b;
+    if(type==="gradient"){var l=u*255;set(x,y,l,l,l);}
+    else if(type==="radial"){var d=Math.sqrt((u-.5)*(u-.5)+(v-.5)*(v-.5))*1.6;var l2=255*(1-Math.min(1,d));set(x,y,l2,l2*0.92,l2*0.8);}
+    else if(type==="waves"){var s=0.5+0.5*Math.sin((u*9+v*5)*Math.PI)*Math.cos((v*7-u*3)*Math.PI);
+      set(x,y,s*255,(1-s)*200+30,180*Math.sin(u*Math.PI));}
+    else if(type==="colorbars"){
+      var hue=u*360,seg=Math.floor(hue/60)%6,f=hue/60-Math.floor(hue/60),vv=255*(1-v*0.75);
+      var rgb=[[vv,vv*f,0],[vv*(1-f),vv,0],[0,vv,vv*f],[0,vv*(1-f),vv],[vv*f,0,vv],[vv,0,vv*(1-f)]][seg];
+      set(x,y,rgb[0],rgb[1],rgb[2]);}
+    else if(type==="portrait"){
+      /* backdrop gradient + head/shoulders ellipses with soft shading */
+      r=70+90*u;g=90+70*v;b=150-60*v;
+      var head=((u-.5)*(u-.5))/0.045+((v-.42)*(v-.42))/0.075;
+      var shoulders=((u-.5)*(u-.5))/0.16+((v-1.05)*(v-1.05))/0.12;
+      if(shoulders<1){var sh=0.55+0.45*(1-shoulders);r=60*sh+40;g=45*sh+25;b=90*sh+50;}
+      if(head<1){var shade=0.45+0.55*Math.max(0,1-head)*(0.6+0.7*u);
+        r=235*shade;g=185*shade;b=150*shade;
+        if(v<0.30&&head<0.92){r=55;g=38;b=28;} /* hair */
+        var eyeL=((u-.43)*(u-.43))/0.0012+((v-.44)*(v-.44))/0.0009;
+        var eyeR=((u-.57)*(u-.57))/0.0012+((v-.44)*(v-.44))/0.0009;
+        if(eyeL<1||eyeR<1){r=25;g=20;b=18;}
+        if(Math.abs(v-0.58)<0.012&&Math.abs(u-0.5)<0.07){r=170;g=80;b=80;}}
+      set(x,y,r,g,b);}
+    else{ /* photo-like landscape */
+      if(v<0.62){ /* sky with sun glow */
+        var sunD=Math.sqrt((u-.72)*(u-.72)+(v-.24)*(v-.24));
+        var glow=Math.max(0,1-sunD*2.6);
+        r=90+140*(1-v)+120*glow;g=150+70*(1-v)+90*glow;b=225-60*v+40*glow;
+        var cloud=0.5+0.5*Math.sin(u*22+Math.sin(v*30)*2)*Math.sin(v*40+u*6);
+        if(cloud>0.82&&v<0.45){var cf=(cloud-0.82)*3;r+= (255-r)*cf*0.7;g+=(255-g)*cf*0.7;b+=(255-b)*cf*0.7;}
+        if(sunD<0.075){r=255;g=240;b=190;}
+      }else if(v<0.78){ /* mountains */
+        var ridge=0.62+0.07*Math.sin(u*14)+0.04*Math.sin(u*31+2);
+        if(v<ridge){var sunD2=Math.sqrt((u-.72)*(u-.72)+(v-.24)*(v-.24));var gl2=Math.max(0,1-sunD2*2.6);
+          r=90+120*(1-v)+120*gl2;g=150+60*(1-v)+90*gl2;b=225-60*v;}
+        else{var mf=(v-ridge)*6;r=70+60*mf+40*u;g=95+55*mf;b=120+40*mf;
+          if(v<ridge+0.025){r=240;g=245;b=250;}} /* snow line */
+      }else{ /* sea with sun reflection */
+        var refl=Math.exp(-Math.pow((u-.72)*7,2))*(0.6+0.4*Math.sin(v*160+u*40));
+        r=25+120*refl;g=80+110*refl;b=150+70*refl-60*(v-0.78);
+      }
+      set(x,y,r,g,b);}
+  }
+  return out;
+}
+window.__app={luminance:luminance,bayerMatrix:bayerMatrix,quantizeLevel:quantizeLevel,
+ getPalette:getPalette,nearestPaletteColor:nearestPaletteColor,thresholdDither:thresholdDither,
+ floydSteinberg:floydSteinberg,atkinson:atkinson,bayerDither:bayerDither,halftone:halftone,
+ process:process,generatePattern:generatePattern,averageLuminance:averageLuminance,countColors:countColors,
+ PALETTES:PALETTES,FS_KERNEL:FS_KERNEL,ATKINSON_KERNEL:ATKINSON_KERNEL};
+
+/* ---------- UI (canvas null-guarded for jsdom) ---------- */
+var state={algo:"floyd",pixels:null,w:480,h:360,uploaded:null};
+function $(id){return document.getElementById(id);}
+function drawTo(canvas,pixels,w,h){
+  if(!canvas)return;canvas.width=w;canvas.height=h;
+  var ctx=null;try{ctx=canvas.getContext&&canvas.getContext("2d");}catch(e){ctx=null;}
+  if(!ctx||typeof ImageData==="undefined")return;
+  try{ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels),w,h),0,0);}catch(e){}
+}
+function currentOpts(){
+  var bayerSizes=[2,4,8];
+  return{palette:$("selPalette").value,threshold:+$("rngThreshold").value,
+    size:bayerSizes[+$("rngBayer").value-1]||4,cell:+$("rngCell").value,
+    strength:+$("rngStrength").value/100};
+}
+var ALGO_NAMES={floyd:"Floyd–Steinberg 誤差擴散",atkinson:"Atkinson 誤差擴散",bayer:"Bayer 有序抖動",halftone:"半色調網點",threshold:"純閾值"};
+function rebuildSource(){
+  var w=+$("rngSize").value,h=Math.round(w*0.75);
+  state.w=w;state.h=h;
+  if(state.uploaded){state.pixels=state.uploaded.pixels;state.w=state.uploaded.w;state.h=state.uploaded.h;}
+  else state.pixels=generatePattern($("selPattern").value,w,h);
+  drawTo($("cvOrig"),state.pixels,state.w,state.h);
+}
+function apply(){
+  if(!state.pixels)rebuildSource();
+  var out=process(state.pixels,state.w,state.h,state.algo,currentOpts());
+  state.result=out;
+  drawTo($("cvResult"),out,state.w,state.h);
+  $("capResult").textContent="抖動結果 — "+(ALGO_NAMES[state.algo]||state.algo);
+  var before=averageLuminance(state.pixels),after=averageLuminance(out);
+  $("stAvgBefore").textContent=before.toFixed(1);
+  $("stAvgAfter").textContent=after.toFixed(1);
+  $("stColors").textContent=countColors(out);
+  var pal=getPalette(currentOpts().palette),light=pal[pal.length-1],cnt=0,n=state.w*state.h;
+  for(var i=0;i<n;i++){var o=i*4;if(out[o]===light[0]&&out[o+1]===light[1]&&out[o+2]===light[2])cnt++;}
+  $("stWhite").textContent=(100*cnt/n).toFixed(1)+"%";
+  $("status").textContent="已套用 "+(ALGO_NAMES[state.algo]||state.algo)+"（"+state.w+"×"+state.h+"），平均亮度誤差 "+Math.abs(after-before).toFixed(1)+"。";
+}
+function syncLabels(){
+  $("vThreshold").textContent=$("rngThreshold").value;
+  $("vBayer").textContent=[2,4,8][+$("rngBayer").value-1]+"×"+[2,4,8][+$("rngBayer").value-1];
+  $("vCell").textContent=$("rngCell").value;
+  $("vStrength").textContent=$("rngStrength").value+"%";
+  $("vSize").textContent=$("rngSize").value;
+}
+function init(){
+  var btns=document.querySelectorAll("#algoBtns button");
+  btns.forEach(function(b){b.addEventListener("click",function(){
+    btns.forEach(function(x){x.classList.remove("on");});b.classList.add("on");
+    state.algo=b.getAttribute("data-algo");apply();});});
+  ["selPalette","rngThreshold","rngBayer","rngCell","rngStrength"].forEach(function(id){
+    $(id).addEventListener("input",function(){syncLabels();apply();});
+    $(id).addEventListener("change",function(){syncLabels();apply();});});
+  $("selPattern").addEventListener("change",function(){state.uploaded=null;rebuildSource();apply();});
+  $("rngSize").addEventListener("input",function(){syncLabels();if(!state.uploaded){rebuildSource();apply();}});
+  $("btnApply").addEventListener("click",apply);
+  $("btnReset").addEventListener("click",function(){
+    state.uploaded=null;$("selPattern").value="photo";$("selPalette").value="1bit";
+    $("rngThreshold").value=128;$("rngBayer").value=2;$("rngCell").value=7;$("rngStrength").value=100;
+    $("compareAll").innerHTML="";syncLabels();rebuildSource();apply();});
+  $("btnCompareAll").addEventListener("click",function(){
+    var box=$("compareAll");box.innerHTML="";
+    ["threshold","floyd","atkinson","bayer","halftone"].forEach(function(algo){
+      var fig=document.createElement("figure");
+      var cap=document.createElement("figcaption");cap.textContent=ALGO_NAMES[algo];
+      var cv=document.createElement("canvas");
+      fig.appendChild(cap);fig.appendChild(cv);box.appendChild(fig);
+      drawTo(cv,process(state.pixels,state.w,state.h,algo,currentOpts()),state.w,state.h);});
+    $("status").textContent="已並排比較五種演算法（同一色盤與參數）。";});
+  $("btnDownload").addEventListener("click",function(){
+    var cv=$("cvResult");
+    if(cv&&cv.toBlob){cv.toBlob(function(blob){
+      if(!blob)return;var a=document.createElement("a");
+      a.href=URL.createObjectURL(blob);a.download="dithering-"+state.algo+".png";a.click();
+      setTimeout(function(){URL.revokeObjectURL(a.href);},2000);},"image/png");}
+    else $("status").textContent="此環境不支援 PNG 匯出。";});
+  $("fileInput").addEventListener("change",function(ev){
+    var file=ev.target.files&&ev.target.files[0];if(!file)return;
+    var url=URL.createObjectURL(file),img=new Image();
+    img.onload=function(){
+      var maxW=+$("rngSize").value,scale=Math.min(1,maxW/img.width);
+      var w=Math.max(1,Math.round(img.width*scale)),h=Math.max(1,Math.round(img.height*scale));
+      var cv=document.createElement("canvas");cv.width=w;cv.height=h;
+      var ctx=null;try{ctx=cv.getContext("2d");}catch(e){}
+      if(!ctx)return;ctx.drawImage(img,0,0,w,h);
+      var data=ctx.getImageData(0,0,w,h);
+      state.uploaded={pixels:new Uint8ClampedArray(data.data),w:w,h:h};
+      URL.revokeObjectURL(url);rebuildSource();apply();
+      $("status").textContent="已載入上傳圖片（"+w+"×"+h+"，僅本機處理）。";};
+    img.src=url;});
+  syncLabels();rebuildSource();apply();
+}
+var __inited=false;function initOnce(){if(__inited)return;__inited=true;init();}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",initOnce);
+initOnce(); /* script sits after the DOM it wires up */
+</script>
+</body>
+</html>
